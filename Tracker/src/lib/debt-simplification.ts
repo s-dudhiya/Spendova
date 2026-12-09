@@ -497,87 +497,134 @@ export function planSimplifiedGroupSettlementWrites(
   }
 
   const updates: SimplifiedSplitUpdate[] = [];
+  const updateMap = new Map<string, SimplifiedSplitUpdate>();
+  const recordUpdate = (id: string, amount_paid: number, has_paid: boolean, appliedDelta: number) => {
+    const prev = updateMap.get(id);
+    const entry: SimplifiedSplitUpdate = {
+      id,
+      amount_paid,
+      has_paid,
+      applied: Math.round(((prev?.applied || 0) + appliedDelta) * 100) / 100,
+    };
+    updateMap.set(id, entry);
+  };
+
+  // Track virtual paid state of all splits in the group
+  type TrackedSplit = { id: string; from: string; to: string; owed: number; paid: number; hasPaid: boolean };
+  const trackedSplits: TrackedSplit[] = [];
+  for (const e of groupExpenses) {
+    for (const s of e.expense_splits || []) {
+      if (!s.id || s.user_id === e.paid_by) continue;
+      trackedSplits.push({
+        id: s.id,
+        from: s.user_id,
+        to: e.paid_by,
+        owed: Number(s.amount_owed || 0),
+        paid: Number(s.amount_paid || 0),
+        hasPaid: Boolean(s.has_paid),
+      });
+    }
+  }
+
+  const applyToTracked = (sp: TrackedSplit, apply: number) => {
+    sp.paid = Math.round((sp.paid + apply) * 100) / 100;
+    sp.hasPaid = sp.paid >= sp.owed - 0.009;
+    recordUpdate(sp.id, sp.paid, sp.hasPaid, apply);
+  };
 
   // 1. Apply excess credit across splits where fromUserId owed other creditors in the group
-  const otherPayerSplits = payerUnpaidSplits.filter((s) => s.expensePaidBy !== toUserId);
-  for (const split of otherPayerSplits) {
+  const creditedByUser = new Map<string, number>();
+  for (const sp of trackedSplits) {
     if (excess <= 0.009) break;
-    if (!split.id) continue;
-    const unpaid = Number(split.amount_owed || 0) - Number(split.amount_paid || 0);
+    if (sp.from !== fromUserId || sp.to === toUserId || sp.hasPaid) continue;
+    const unpaid = sp.owed - sp.paid;
+    if (unpaid <= 0.009) continue;
     const apply = Math.min(excess, unpaid);
-    const newAmountPaid = Math.round((Number(split.amount_paid || 0) + apply) * 100) / 100;
-    const hasPaid = newAmountPaid >= Number(split.amount_owed || 0) - 0.009;
-
-    updates.push({
-      id: split.id,
-      amount_paid: newAmountPaid,
-      has_paid: hasPaid,
-      applied: Math.round(apply * 100) / 100,
-    });
-    split.amount_paid = newAmountPaid;
-    split.has_paid = hasPaid;
+    applyToTracked(sp, apply);
+    creditedByUser.set(sp.to, Math.round(((creditedByUser.get(sp.to) || 0) + apply) * 100) / 100);
     excess -= apply;
   }
 
-  // 2. Apply matching receiver credit across splits where other debtors owed toUserId in the group
+  // 2. Clear matching chains from the exact Step-1 creditors to toUserId (direct 2-hop first, then 3+ hop paths)
   let receiverCredit = Math.max(0, settledAmount - directOwed);
-  if (receiverCredit > 0.009) {
-    const intermediarySplits = groupExpenses.flatMap((e) =>
-      (e.expense_splits || [])
-        .filter(
-          (s) =>
-            e.paid_by === toUserId &&
-            s.user_id !== fromUserId &&
-            !s.has_paid &&
-            Number(s.amount_paid || 0) < Number(s.amount_owed || 0)
-        )
-        .map((s) => ({ ...s, expensePaidBy: e.paid_by }))
-    );
-    for (const split of intermediarySplits) {
-      if (receiverCredit <= 0.009) break;
-      if (!split.id) continue;
-      const unpaid = Number(split.amount_owed || 0) - Number(split.amount_paid || 0);
-      const apply = Math.min(receiverCredit, unpaid);
-      const newAmountPaid = Math.round((Number(split.amount_paid || 0) + apply) * 100) / 100;
-      const hasPaid = newAmountPaid >= Number(split.amount_owed || 0) - 0.009;
 
-      updates.push({
-        id: split.id,
-        amount_paid: newAmountPaid,
-        has_paid: hasPaid,
-        applied: Math.round(apply * 100) / 100,
-      });
-      split.amount_paid = newAmountPaid;
-      split.has_paid = hasPaid;
-      receiverCredit -= apply;
+  for (const [creditorId, creditLeftRaw] of Array.from(creditedByUser.entries())) {
+    let creditLeft = Math.min(creditLeftRaw, receiverCredit);
+    if (creditLeft <= 0.009) continue;
+
+    // 2a. Direct hop: creditorId -> toUserId
+    for (const sp of trackedSplits) {
+      if (creditLeft <= 0.009) break;
+      if (sp.from !== creditorId || sp.to !== toUserId || sp.hasPaid) continue;
+      const unpaid = sp.owed - sp.paid;
+      if (unpaid <= 0.009) continue;
+      const apply = Math.min(creditLeft, unpaid);
+      applyToTracked(sp, apply);
+      creditLeft = Math.round((creditLeft - apply) * 100) / 100;
+      receiverCredit = Math.round((receiverCredit - apply) * 100) / 100;
+    }
+
+    // 2b. 3+ hop path: creditorId -> ... -> toUserId via BFS over open splits
+    let safety = 0;
+    while (creditLeft > 0.009 && receiverCredit > 0.009 && safety++ < 20) {
+      const parentEdge = new Map<string, TrackedSplit>();
+      const queue: string[] = [creditorId];
+      const visited = new Set<string>([creditorId]);
+      let found = false;
+
+      while (queue.length > 0 && !found) {
+        const curr = queue.shift()!;
+        for (const sp of trackedSplits) {
+          if (sp.from !== curr || sp.hasPaid || sp.owed - sp.paid <= 0.009) continue;
+          if (visited.has(sp.to)) continue;
+          visited.add(sp.to);
+          parentEdge.set(sp.to, sp);
+          if (sp.to === toUserId) {
+            found = true;
+            break;
+          }
+          queue.push(sp.to);
+        }
+      }
+
+      if (!found) break;
+
+      const pathEdges: TrackedSplit[] = [];
+      let cursor = toUserId;
+      let bottleneck = Math.min(creditLeft, receiverCredit);
+      while (cursor !== creditorId) {
+        const edge = parentEdge.get(cursor)!;
+        pathEdges.push(edge);
+        bottleneck = Math.min(bottleneck, edge.owed - edge.paid);
+        cursor = edge.from;
+      }
+
+      const flow = Math.round(bottleneck * 100) / 100;
+      if (flow <= 0.009) break;
+      for (const edge of pathEdges) {
+        applyToTracked(edge, flow);
+      }
+      creditLeft = Math.round((creditLeft - flow) * 100) / 100;
+      receiverCredit = Math.round((receiverCredit - flow) * 100) / 100;
+    }
+  }
+
+  // 2c. Fallback for any remaining receiverCredit on direct intermediary splits -> toUserId
+  if (receiverCredit > 0.009) {
+    for (const sp of trackedSplits) {
+      if (receiverCredit <= 0.009) break;
+      if (sp.to !== toUserId || sp.from === fromUserId || sp.hasPaid) continue;
+      const unpaid = sp.owed - sp.paid;
+      if (unpaid <= 0.009) continue;
+      const apply = Math.min(receiverCredit, unpaid);
+      applyToTracked(sp, apply);
+      receiverCredit = Math.round((receiverCredit - apply) * 100) / 100;
     }
   }
 
   // 3. Reconcile any mutually canceling opposite-direction splits (e.g. A->B and B->A)
   // created after Step 1 & Step 2 so settled expenses don't stay marked "Pending".
-  const virtualPaidById = new Map<string, { amount_paid: number; has_paid: boolean }>();
-  for (const u of updates) {
-    virtualPaidById.set(u.id, { amount_paid: u.amount_paid, has_paid: u.has_paid });
-  }
-  const getSplitPaid = (s: ExpenseSplitLike) => {
-    if (s.id && virtualPaidById.has(s.id)) return virtualPaidById.get(s.id)!;
-    return { amount_paid: Number(s.amount_paid || 0), has_paid: Boolean(s.has_paid) };
-  };
-
-  type OpenSplit = { id: string; from: string; to: string; owed: number; paid: number };
-  const openSplits: OpenSplit[] = [];
-  for (const e of groupExpenses) {
-    for (const s of e.expense_splits || []) {
-      if (!s.id || s.user_id === e.paid_by) continue;
-      const st = getSplitPaid(s);
-      if (st.has_paid) continue;
-      const owed = Number(s.amount_owed || 0);
-      if (owed - st.amount_paid > 0.009) {
-        openSplits.push({ id: s.id, from: s.user_id, to: e.paid_by, owed, paid: st.amount_paid });
-      }
-    }
-  }
-
+  const openSplits = trackedSplits.filter((sp) => !sp.hasPaid && sp.owed - sp.paid > 0.009);
   const pairOpenTotals = new Map<string, number>();
   for (const os of openSplits) {
     const key = `${os.from}|${os.to}`;
@@ -607,22 +654,14 @@ export function planSimplifiedGroupSettlementWrites(
         const unpaid = os.owed - os.paid;
         if (unpaid <= 0.009) continue;
         const apply = Math.min(rem, unpaid);
-        os.paid = Math.round((os.paid + apply) * 100) / 100;
-        const hasPaid = os.paid >= os.owed - 0.009;
-        virtualPaidById.set(os.id, { amount_paid: os.paid, has_paid: hasPaid });
-        const existingIdx = updates.findIndex((u) => u.id === os.id);
-        const nextEntry: SimplifiedSplitUpdate = {
-          id: os.id,
-          amount_paid: os.paid,
-          has_paid: hasPaid,
-          applied: Math.round(apply * 100) / 100,
-        };
-        if (existingIdx >= 0) updates[existingIdx] = nextEntry;
-        else updates.push(nextEntry);
-        rem -= apply;
+        applyToTracked(os, apply);
+        rem = Math.round((rem - apply) * 100) / 100;
       }
     }
   }
 
+  for (const entry of updateMap.values()) {
+    updates.push(entry);
+  }
   return updates;
 }

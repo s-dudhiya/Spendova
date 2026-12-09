@@ -634,6 +634,66 @@ test("hard test: settling in simplified group g1 never affects unsimplified grou
   );
 });
 
+test("hard test: Step 2 prioritizes exact Step 1 creditor B->X instead of earlier unrelated C->X", () => {
+  // C -> X (100) created BEFORE B -> X (100), plus You -> B (100)
+  // Simplified: You -> X (100) and C -> X (100)
+  const groupExpenses = [
+    {
+      id: "e_cx",
+      paid_by: "X",
+      group_id: "g_prio",
+      expense_splits: [{ id: "s_cx", user_id: "C", amount_owed: 100, amount_paid: 0, has_paid: false }],
+    },
+    {
+      id: "e_bx",
+      paid_by: "X",
+      group_id: "g_prio",
+      expense_splits: [{ id: "s_bx", user_id: "B", amount_owed: 100, amount_paid: 0, has_paid: false }],
+    },
+    {
+      id: "e_yb",
+      paid_by: "B",
+      group_id: "g_prio",
+      expense_splits: [{ id: "s_yb", user_id: "You", amount_owed: 100, amount_paid: 0, has_paid: false }],
+    },
+  ];
+
+  applySimplifiedTestSettlement(groupExpenses, "You", "X", 100);
+
+  const afterSim = buildDebtBalances(groupExpenses, [], { groupId: "g_prio", simplifyDebts: true });
+  const afterRaw = buildDebtBalances(groupExpenses, [], { groupId: "g_prio", simplifyDebts: false });
+  assert.deepEqual(afterSim.map((b) => [b.fromUserId, b.toUserId, b.amount]), [["C", "X", 100]]);
+  assert.deepEqual(afterRaw.map((b) => [b.fromUserId, b.toUserId, b.amount]), [["C", "X", 100]]);
+});
+
+test("hard test: 3-hop chain (A -> C -> D -> B) settles completely in 1 simplified payment", () => {
+  const groupExpenses = [
+    {
+      id: "e_ac",
+      paid_by: "C",
+      group_id: "g_3hop",
+      expense_splits: [{ id: "s_ac", user_id: "A", amount_owed: 100, amount_paid: 0, has_paid: false }],
+    },
+    {
+      id: "e_cd",
+      paid_by: "D",
+      group_id: "g_3hop",
+      expense_splits: [{ id: "s_cd", user_id: "C", amount_owed: 100, amount_paid: 0, has_paid: false }],
+    },
+    {
+      id: "e_db",
+      paid_by: "B",
+      group_id: "g_3hop",
+      expense_splits: [{ id: "s_db", user_id: "D", amount_owed: 100, amount_paid: 0, has_paid: false }],
+    },
+  ];
+
+  applySimplifiedTestSettlement(groupExpenses, "A", "B", 100);
+
+  assert.equal(buildDebtBalances(groupExpenses, [], { groupId: "g_3hop", simplifyDebts: true }).length, 0);
+  assert.equal(buildDebtBalances(groupExpenses, [], { groupId: "g_3hop", simplifyDebts: false }).length, 0);
+});
+
 for (const { name, fn } of tests) {
   fn();
   console.log(`ok - ${name}`);
