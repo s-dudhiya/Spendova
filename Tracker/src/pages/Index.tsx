@@ -106,6 +106,7 @@ type ModalType =
   | "add-expense"
   | "chart-details"
   | "edit-expense"
+  | "expense-summary"
   | "delete-expense"
   | "clear-expense"
   | "create-group"
@@ -1613,7 +1614,7 @@ const HomeView = ({ expenses, settlements, categories, groups = [], userId, setT
 
         <section>
           <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-base font-black tracking-tight text-foreground">Recent activity</h2><p className="mt-0.5 text-xs font-medium text-muted-foreground">Latest spending and split updates</p></div><FilterTrigger count={activeFilterCount} onClick={() => setFiltersOpen(true)} /></div>
-          <div className="space-y-3">{recent.length === 0 ? (expenses.length === 0 ? <EmptyCard text="No activity yet." /> : <FilterEmptyState onClear={clear} isDefault={range === "month"} onViewAll={() => setRange("all")} />) : recent.map((expense) => { const share = getExpenseShare(expense, userId); return <div key={expense.id} className="flex items-center justify-between gap-3 rounded-2xl bg-card p-4 shadow-soft"><div className="min-w-0"><h3 className="truncate font-bold text-foreground">{expense.category || "Expense"}</h3><CategoryBadge label={categoryLabel(expense, categories)} /><p className="mt-1 text-sm text-muted-foreground">{dateLabel(expense.created_at)}</p></div><div className="shrink-0 text-right"><p className="font-black text-foreground">{money(share)}</p><StatusPill status={expense.status || "pending"} /></div></div>; })}</div>
+          <div className="space-y-3">{recent.length === 0 ? (expenses.length === 0 ? <EmptyCard text="No activity yet." /> : <FilterEmptyState onClear={clear} isDefault={range === "month"} onViewAll={() => setRange("all")} />) : recent.map((expense) => { const share = getExpenseShare(expense, userId); return <div key={expense.id} className="flex items-center justify-between gap-3 rounded-2xl bg-card p-4 shadow-soft"><div className="min-w-0"><h3 className="truncate font-bold text-foreground">{expense.category || "Expense"}</h3><CategoryBadge label={categoryLabel(expense, categories)} /><p className="mt-1 text-sm text-muted-foreground">{dateLabel(expense.created_at)}</p></div><div className="shrink-0 text-right"><p className="font-black text-foreground">{money(share)}</p></div></div>; })}</div>
         </section>
 
         <Drawer open={chartFiltersOpen} onOpenChange={setChartFiltersOpen}>
@@ -1926,7 +1927,11 @@ const PersonalView = ({ expenses, settlements, summary, categories, currentUserI
             ) : visibleExpenses.length === 0 ? <FilterEmptyState onClear={clearFilters} isDefault={activeFilterCount === 0} onViewAll={() => setFilters((current) => ({ ...current, date: "all" }))} /> : visibleExpenses.map((expense) => {
               const display = getPersonalExpenseDisplay(expense, currentUserId, groups, friends, expenses, settlements);
               return (
-                <article key={expense.id} className="rounded-2xl bg-card p-4 shadow-soft">
+                <article
+                  key={expense.id}
+                  onClick={() => openModal("expense-summary", expense.id)}
+                  className="cursor-pointer rounded-2xl bg-card p-4 shadow-soft transition hover:bg-elevated/40 active:scale-[0.995]"
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h3 className="font-bold text-foreground">{expense.category || "Expense"}</h3>
@@ -1934,9 +1939,9 @@ const PersonalView = ({ expenses, settlements, summary, categories, currentUserI
                       {display.context ? <p className="mt-1 text-sm font-medium text-muted-foreground">{display.context}</p> : null}
                       <p className="mt-1 text-sm text-muted-foreground">{dateLabel(expense.created_at)}</p>
                     </div>
-                    <div className="text-right"><p className="font-bold text-foreground">{money(display.amount)}</p><StatusPill status={display.status} /></div>
+                    <div className="text-right"><p className="font-bold text-foreground">{money(display.amount)}</p></div>
                   </div>
-                  <div className="mt-4 flex flex-wrap gap-2">
+                  <div className="mt-4 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                     <Button onClick={() => openModal("edit-expense", expense.id)} variant="quiet" size="sm"><Pencil />Edit</Button>
                     <Button onClick={() => openModal("delete-expense", expense.id)} variant="quiet" size="sm"><Trash2 />Delete</Button>
                     {display.canClear && <Button onClick={() => openModal("clear-expense", expense.id)} variant="quiet" size="sm"><Check />Clear</Button>}
@@ -5576,7 +5581,8 @@ const ActionModal = ({
     type === "add-expense" ? "Add expense" :
       type === "group-expense" ? `Add expense - ${group?.name || ""}` :
         type === "chart-details" ? "Spending details" :
-          type === "edit-expense" ? "Edit expense" :
+          type === "expense-summary" ? (expense?.category || "Expense summary") :
+            type === "edit-expense" ? "Edit expense" :
             type === "delete-expense" ? "Delete expense" :
               type === "clear-expense" ? "Mark as cleared" :
                 type === "create-group" ? "Create group" :
@@ -6144,7 +6150,7 @@ const ActionModal = ({
       <DialogContent onOpenAutoFocus={(e) => e.preventDefault()} className="grid max-h-[calc(100svh_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom)_-_2.75rem)] max-h-[calc(100dvh_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom)_-_2.75rem)] w-[calc(100vw_-_1.5rem)] max-w-[calc(100vw_-_1.5rem)] grid-rows-[auto,minmax(0,1fr)] gap-4 overflow-hidden rounded-[1.25rem] border-border bg-card p-4 shadow-panel sm:w-full sm:max-w-md sm:p-6">
         <DialogHeader className="min-w-0 pr-6">
           <DialogTitle className="text-foreground">{title}</DialogTitle>
-          <DialogDescription>{type === "notifications" ? "Pending settlements, invites, and recent activity." : type === "feedback-support" ? "Send feedback, bugs, or suggestions." : type === "remove-group-member" ? "Select an action for this member." : type === "saved" ? `${modal.item ?? "Action"} saved.` : "Complete the fields below."}</DialogDescription>
+          <DialogDescription>{type === "notifications" ? "Pending settlements, invites, and recent activity." : type === "feedback-support" ? "Send feedback, bugs, or suggestions." : type === "remove-group-member" ? "Select an action for this member." : type === "expense-summary" ? "Expense details and split breakdown." : type === "saved" ? `${modal.item ?? "Action"} saved.` : "Complete the fields below."}</DialogDescription>
         </DialogHeader>
 
         <div className="spendova-modal-body min-h-0 overflow-y-auto overflow-x-visible overscroll-contain">
@@ -6316,6 +6322,82 @@ const ActionModal = ({
           {type === "delete-account" && <ConfirmBox title="Delete account?" text="This will permanently delete your account and related data. This action cannot be undone." action="Delete Account" destructive onCancel={onClose} onConfirm={deleteAccount} />}
           {type === "notifications" && <NotificationsList data={data} currentUserId={currentUserId} openModal={openModal} />}
           {type === "chart-details" && <SpendingDetails expenses={data.expenses} currentUserId={currentUserId} />}
+          {type === "expense-summary" && expense && (() => {
+            const splits = expense.expense_splits || [];
+            const splitsTotal = splits.reduce((sum, s) => sum + Number(s.amount_owed || 0), 0);
+            const payerShare = Math.max(0, Number(expense.amount || 0) - splitsTotal);
+            const paidByName = expense.paid_by === currentUserId ? "You" : displayName(expense.payer_profile || expense.profiles);
+            const yourShare = getExpenseShare(expense, currentUserId);
+            const participantRows = splits.length > 0
+              ? [
+                  ...(payerShare > 0.009 ? [{ id: expense.paid_by, name: paidByName, role: "Paid", amount: payerShare }] : []),
+                  ...splits.map((s) => ({
+                    id: s.user_id,
+                    name: s.user_id === currentUserId ? "You" : displayName(s.profiles),
+                    role: "Split",
+                    amount: Number(s.amount_owed || 0),
+                  })),
+                ]
+              : [{ id: expense.paid_by, name: paidByName, role: "Personal", amount: Number(expense.amount || 0) }];
+
+            return (
+              <div className="space-y-4">
+                <div className="rounded-2xl bg-elevated p-4 space-y-2.5 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Total amount</span>
+                    <span className="font-black text-foreground">{money(expense.amount)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Your share</span>
+                    <span className="font-bold text-primary">{money(yourShare)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Paid by</span>
+                    <span className="font-semibold text-foreground">{paidByName}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Source</span>
+                    <span className="font-semibold text-foreground">{group ? `${group.emoji || "👥"} ${group.name}` : "Personal"}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Date</span>
+                    <span className="font-semibold text-foreground">{dateLabel(expense.created_at)}</span>
+                  </div>
+                  {expense.split_type && expense.split_type !== "none" && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground font-medium">Split type</span>
+                      <span className="font-semibold capitalize text-foreground">{expense.split_type}</span>
+                    </div>
+                  )}
+                  {expense.note ? (
+                    <div className="pt-2 border-t border-border/60">
+                      <p className="text-xs font-semibold text-muted-foreground">Note</p>
+                      <p className="mt-0.5 text-xs text-foreground">{expense.note}</p>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div>
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    {splits.length > 0 ? `Split between ${participantRows.length} ${participantRows.length === 1 ? "person" : "people"}` : "Expense owner"}
+                  </p>
+                  <div className="overflow-hidden rounded-2xl bg-elevated divide-y divide-border/60">
+                    {participantRows.map((p, idx) => (
+                      <div key={`${p.id}-${p.role}-${idx}`} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                        <div className="min-w-0">
+                          <p className="truncate font-bold text-foreground">{p.name}</p>
+                          <p className="text-xs text-muted-foreground">{p.role}</p>
+                        </div>
+                        <span className="shrink-0 font-bold text-foreground">{money(p.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <Button variant="quiet" className="w-full" onClick={onClose}>Close</Button>
+              </div>
+            );
+          })()}
           {type === "saved" && <EmptyCard text="Saved." />}
         </div>
       </DialogContent>
