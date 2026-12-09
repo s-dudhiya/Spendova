@@ -3050,6 +3050,74 @@ const SpendingDetails = ({ expenses, currentUserId }: { expenses: ExpenseRow[]; 
   );
 };
 
+const SimplifiedBreakdownList = ({
+  expenses,
+  currentUserId,
+  groupId,
+}: {
+  expenses: ExpenseRow[];
+  currentUserId: string;
+  groupId: string;
+}) => {
+  const items: Array<{ id: string; title: string; subtitle: string; amount: number }> = [];
+  for (const exp of expenses) {
+    if (exp.group_id !== groupId) continue;
+    const payerName = exp.paid_by === currentUserId ? "You" : displayName(exp.payer_profile || exp.profiles);
+    for (const sp of exp.expense_splits || []) {
+      if (sp.has_paid || sp.user_id === exp.paid_by) continue;
+      const rem = Math.round((Number(sp.amount_owed || 0) - Number(sp.amount_paid || 0)) * 100) / 100;
+      if (rem <= 0.009) continue;
+      if (sp.user_id === currentUserId) {
+        items.push({
+          id: sp.id,
+          title: exp.category || "Expense",
+          subtitle: `Paid by ${payerName} · ${dateLabel(exp.created_at)}`,
+          amount: -rem,
+        });
+      } else if (exp.paid_by === currentUserId) {
+        items.push({
+          id: sp.id,
+          title: exp.category || "Expense",
+          subtitle: `Owed by ${displayName(sp.profiles)} · ${dateLabel(exp.created_at)}`,
+          amount: rem,
+        });
+      }
+    }
+  }
+  const net = Math.round(items.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
+
+  return (
+    <div className="mt-3 rounded-xl bg-background/70 border border-border/50 p-3 space-y-2 text-xs">
+      <p className="text-[11px] font-medium text-muted-foreground">
+        Simplified across group members so you settle your net in fewer payments.
+      </p>
+      {items.length === 0 ? (
+        <p className="font-semibold text-muted-foreground">No open expenses involving you in this group.</p>
+      ) : (
+        <div className="divide-y divide-border/50">
+          {items.map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-2 py-1.5">
+              <div className="min-w-0">
+                <p className="truncate font-bold text-foreground">{item.title}</p>
+                <p className="truncate text-[11px] text-muted-foreground">{item.subtitle}</p>
+              </div>
+              <span className={`shrink-0 font-bold ${item.amount >= 0 ? "text-success" : "text-warning"}`}>
+                {item.amount >= 0 ? `+${money(item.amount)}` : `-${money(Math.abs(item.amount))}`}
+              </span>
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-2 pt-2 font-black text-foreground">
+            <span>Your Net in Group</span>
+            <span className={net >= 0 ? "text-success" : "text-primary"}>
+              {net >= 0 ? `+${money(net)}` : `-${money(Math.abs(net))}`}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const GroupDetailView = ({ group, data, currentUserId, openModal, onBack, refresh }: { group: GroupRow; data: AppData; currentUserId: string; openModal: (type: ModalType, item?: string) => void; onBack: () => void; refresh: () => Promise<void> }) => {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -3074,6 +3142,7 @@ const GroupDetailView = ({ group, data, currentUserId, openModal, onBack, refres
     });
   }, [filtersOpen]);
   const [simplifiedState, setSimplifiedState] = useState<boolean>(() => isGroupSimplifyEnabled(group.id, group.simplify_debts));
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const isSimplified = simplifiedState;
 
   useEffect(() => {
@@ -3336,6 +3405,24 @@ const GroupDetailView = ({ group, data, currentUserId, openModal, onBack, refres
               />
             </div>
           </div>
+          {isSimplified && (
+            <div className="mt-2.5">
+              <button
+                type="button"
+                onClick={() => setShowBreakdown((v) => !v)}
+                className="text-xs font-bold text-primary hover:underline"
+              >
+                {showBreakdown ? "Hide expense breakdown" : "View expense breakdown"}
+              </button>
+              {showBreakdown && (
+                <SimplifiedBreakdownList
+                  expenses={groupExpenses}
+                  currentUserId={currentUserId}
+                  groupId={group.id}
+                />
+              )}
+            </div>
+          )}
         </section>
         <section className="pt-2">
           <div className="mb-3 flex items-center justify-between">
@@ -5339,8 +5426,9 @@ const PickerList = ({
   );
 };
 
-const SettleForm = ({ group, settlement, balances, currentUserId, onSubmit, onCancel }: { group?: GroupRow; settlement?: SplitSettlementRow; balances: DebtBalance[]; currentUserId: string; onSubmit: (payloads: SettlementPayload[], proofFile?: File | null) => Promise<void>; onCancel: () => void }) => {
+const SettleForm = ({ group, groups = [], settlement, balances, expenses = [], currentUserId, onSubmit, onCancel }: { group?: GroupRow; groups?: GroupRow[]; settlement?: SplitSettlementRow; balances: DebtBalance[]; expenses?: ExpenseRow[]; currentUserId: string; onSubmit: (payloads: SettlementPayload[], proofFile?: File | null) => Promise<void>; onCancel: () => void }) => {
   const [selectedSuggestionKeys, setSelectedSuggestionKeys] = useState<string[]>([]);
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [date, setDate] = useState(settlement?.created_at?.split("T")[0] || new Date().toISOString().split("T")[0]);
   const [note, setNote] = useState(settlement?.note || "");
   const [submitting, setSubmitting] = useState(false);
@@ -5438,6 +5526,55 @@ const SettleForm = ({ group, settlement, balances, currentUserId, onSubmit, onCa
                 );
               })}
             </div>
+            {(() => {
+              const simplifiedIds = Array.from(
+                new Set(
+                  [
+                    ...(group && isGroupSimplifyEnabled(group.id, group.simplify_debts) ? [group.id] : []),
+                    ...visibleBalances
+                      .filter((b) => {
+                        if (!b.groupId) return false;
+                        const matched = groups.find((g) => g.id === b.groupId);
+                        return isGroupSimplifyEnabled(b.groupId, matched?.simplify_debts);
+                      })
+                      .map((b) => b.groupId as string),
+                  ]
+                )
+              );
+              if (simplifiedIds.length === 0 || expenses.length === 0) return null;
+              return (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowBreakdown((v) => !v)}
+                    className="text-xs font-bold text-primary hover:underline"
+                  >
+                    {showBreakdown ? "Hide expense breakdown" : "View expense breakdown"}
+                  </button>
+                  {showBreakdown && (
+                    <div className="space-y-2">
+                      {simplifiedIds.map((gid) => {
+                        const grp = group?.id === gid ? group : groups.find((g) => g.id === gid);
+                        return (
+                          <div key={gid}>
+                            {!group && grp ? (
+                              <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                                {grp.emoji || "👥"} {grp.name}
+                              </p>
+                            ) : null}
+                            <SimplifiedBreakdownList
+                              expenses={expenses}
+                              currentUserId={currentUserId}
+                              groupId={gid}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
         {selectedBalances.length > 0 ? (() => {
@@ -6266,7 +6403,7 @@ const ActionModal = ({
           )}
 
           {type === "settle-up" && (group || friend || (!group && modal.item)) && (
-            <SettleForm group={group} balances={group ? balances : friendBalances} currentUserId={currentUserId} onSubmit={saveSettlement} onCancel={onClose} />
+            <SettleForm group={group} groups={data.groups} balances={group ? balances : friendBalances} expenses={data.expenses} currentUserId={currentUserId} onSubmit={saveSettlement} onCancel={onClose} />
           )}
 
           {type === "delete-expense" && <ConfirmBox title="Delete expense?" text="This will update balances for everyone involved." action="Delete" destructive onCancel={onClose} onConfirm={deleteExpense} />}
