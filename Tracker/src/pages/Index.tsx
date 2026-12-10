@@ -6607,7 +6607,7 @@ const InviteMembers = ({
       const generated = (data ?? []) as Array<{ token?: string }>;
       const token = generated[0]?.token;
       if (!token) throw new Error("Invite link could not be generated");
-      setShareLink(`${window.location.origin}/accept-invite?token=${encodeURIComponent(token)}`);
+      setShareLink(`${SPENDOVA_WEBSITE_URL}/accept-invite?token=${encodeURIComponent(token)}`);
       toast({ title: "Invite link generated", description: "Anyone with a Spendova account can use it for 1 day." });
     } catch (error) {
       console.error("Invite link generation failed", error);

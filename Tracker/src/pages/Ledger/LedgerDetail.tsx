@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { registerBackHandler } from "@/lib/back-handler";
+import { SPENDOVA_WEBSITE_URL } from "@/lib/phone";
 import {
   Drawer,
   DrawerContent,
@@ -427,7 +428,7 @@ const InviteMembersDrawer = ({
         .select("token")
         .single() as unknown as { data: { token: string } | null; error: Error | null });
       if (error) throw error;
-      setShareLink(`${window.location.origin}/invite-ledger?token=${data!.token}`);
+      setShareLink(`${SPENDOVA_WEBSITE_URL}/invite-ledger?token=${data!.token}`);
     } catch (e) {
       toast({ title: "Failed to generate link", variant: "destructive" });
     } finally {

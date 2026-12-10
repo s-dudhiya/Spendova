@@ -20,6 +20,7 @@ import { LedgerIconPicker } from "../components/LedgerIconPicker";
 import { DEFAULT_LEDGER_ICON } from "../components/LedgerIcon";
 import { Checkbox } from "@/components/ui/checkbox";
 import { logLedgerActivity } from "../hooks";
+import { SPENDOVA_WEBSITE_URL } from "@/lib/phone";
 
 // ── Main component ───────────────────────────────────────────
 
@@ -212,7 +213,7 @@ export const CreateLedgerDrawer = ({
       if (error) throw error;
       if (!data) throw new Error("Failed to generate invite link.");
 
-      const link = `${window.location.origin}/invite-ledger?token=${data.token}`;
+      const link = `${SPENDOVA_WEBSITE_URL}/invite-ledger?token=${data.token}`;
       setShareLink(link);
     } catch (error) {
       toast({

@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: 'Spendova',
   webDir: 'dist',
   server: {
-    hostname: 'spendova.vercel.app',
+    hostname: 'spendova.local',
     androidScheme: 'https',
   },
   plugins: {
