@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.Spendova.app",
+      "sha256_cert_fingerprints": [
+        "D2:6F:B0:DF:E1:63:BC:6A:06:B7:A1:9E:76:6C:B6:0E:91:00:6C:41:6C:84:70:A2:23:FD:F3:FB:B6:34:67:E0"
+      ]
+    }
+  }
+]

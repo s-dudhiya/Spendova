@@ -4,6 +4,10 @@ const config: CapacitorConfig = {
   appId: 'com.Spendova.app',
   appName: 'Spendova',
   webDir: 'dist',
+  server: {
+    hostname: 'spendova.vercel.app',
+    androidScheme: 'https',
+  },
   plugins: {
     StatusBar: {
       overlaysWebView: true,
