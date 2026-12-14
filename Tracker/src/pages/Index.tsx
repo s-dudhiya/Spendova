@@ -87,7 +87,7 @@ import { canUsePlatformBiometrics, disableBiometricLock, enableBiometricLock, is
 import { getDeviceId, listDeviceSessions, type DeviceSession } from "@/lib/device-session";
 import { getFriendlyErrorMessage, getFriendlyErrorTitle } from "@/lib/friendly-error";
 import { getSpendingChartAverageLabel, getSpendingChartAxisLabels, getSpendingChartSummary, type SpendingChartBucketUnit } from "@/lib/spending-chart";
-import { simplifyGroupDebts, isGroupSimplifyEnabled, setGroupSimplifyEnabled, buildDebtBalances, aggregateDebtsByUser, planSimplifiedGroupSettlementWrites, type DebtBalance, type AggregatedDebtRow } from "@/lib/debt-simplification";
+import { simplifyGroupDebts, isGroupSimplifyEnabled, setGroupSimplifyEnabled, buildDebtBalances, aggregateDebtsByUser, type DebtBalance, type AggregatedDebtRow } from "@/lib/debt-simplification";
 import { bootLog, safeStorage, withTimeout } from "@/lib/startup-safety";
 import { registerBackHandler } from "@/lib/back-handler";
 import { BudgetLedgerView } from "./Ledger";
@@ -5982,35 +5982,6 @@ const ActionModal = ({
 
         if (i === 0 && settlementId) {
           firstSettlementId = settlementId;
-        }
-
-        // If this was a simplified group settlement (initiated by either payer or receiver),
-        // update any indirect chain splits in the group in one parallel batch:
-        if (payload.group_id) {
-          const groupObj = data.groups.find((g) => g.id === payload.group_id);
-          const isSimplified = isGroupSimplifyEnabled(payload.group_id, groupObj?.simplify_debts);
-          if (isSimplified) {
-            const groupExp = data.expenses.filter((e) => e.group_id === payload.group_id);
-            const plannedUpdates = planSimplifiedGroupSettlementWrites(
-              groupExp,
-              payload.from_user_id,
-              payload.to_user_id,
-              payload.amount
-            );
-
-            if (plannedUpdates.length > 0) {
-              const results = await Promise.all(
-                plannedUpdates.map((u) =>
-                  supabase.from("expense_splits").update({
-                    amount_paid: u.amount_paid,
-                    has_paid: u.has_paid,
-                  } as never).eq("id", u.id)
-                )
-              );
-              const failed = results.find((r) => r?.error);
-              if (failed?.error) throw failed.error;
-            }
-          }
         }
 
         notifySharedAction({
