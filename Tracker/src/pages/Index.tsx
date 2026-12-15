@@ -2449,6 +2449,7 @@ const FriendDetailView = ({ friend, data, currentUserId, theme, unreadCount, onT
       if (proofPath) await removeUploadedPaymentProof(proofPath);
       const isProofError = proofFile && !proofUploaded;
       toast({ title: isProofError ? "Proof upload failed" : "Settlement failed", description: isProofError ? getPaymentProofErrorMessage(error) : getFriendlyErrorMessage(error, "settlement"), variant: "destructive" });
+      void refresh();
       throw error;
     } finally {
       setQuickSettling(false);
@@ -2843,6 +2844,7 @@ const ExpenseDetailView = ({ expense, settlements, categories, currentUserId, op
       if (proofPath) await removeUploadedPaymentProof(proofPath);
       const isProofError = proofFile && !proofUploaded;
       toast({ title: isProofError ? "Proof upload failed" : "Settlement failed", description: isProofError ? getPaymentProofErrorMessage(error) : getFriendlyErrorMessage(error, "settlement"), variant: "destructive" });
+      void refresh();
       throw error;
     } finally {
       setSettling(false);
@@ -3244,6 +3246,7 @@ const GroupDetailView = ({ group, data, currentUserId, openModal, onBack, refres
       if (proofPath) await removeUploadedPaymentProof(proofPath);
       const isProofError = proofFile && !proofUploaded;
       toast({ title: isProofError ? "Proof upload failed" : "Settlement failed", description: isProofError ? getPaymentProofErrorMessage(error) : getFriendlyErrorMessage(error, "settlement"), variant: "destructive" });
+      void refresh();
       throw error;
     } finally {
       setSettlingExpenseId(null);
@@ -6009,6 +6012,7 @@ const ActionModal = ({
       if (proofPath) await removeUploadedPaymentProof(proofPath);
       const isProofError = proofFile && !proofUploaded;
       toast({ title: isProofError ? "Proof upload failed" : "Settlement failed", description: isProofError ? getPaymentProofErrorMessage(error) : getFriendlyErrorMessage(error, "settlement"), variant: "destructive" });
+      void refresh({ silent: true });
       throw error;
     }
 

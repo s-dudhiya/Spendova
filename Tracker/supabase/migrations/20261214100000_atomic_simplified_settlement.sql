@@ -74,10 +74,6 @@ BEGIN
     WHERE id = p_group_id;
   END IF;
 
-  INSERT INTO public.split_settlements (from_user_id, to_user_id, amount, group_id, expense_id, note)
-  VALUES (p_from_user_id, p_to_user_id, p_amount, p_group_id, p_expense_id, p_note)
-  RETURNING id INTO v_settlement_id;
-
   IF p_expense_id IS NULL THEN
     SELECT COALESCE(SUM(es.amount_owed - COALESCE(es.amount_paid, 0)), 0) INTO v_forward_open
     FROM public.expense_splits es
@@ -94,6 +90,17 @@ BEGIN
       AND e.paid_by = p_from_user_id
       AND ((p_group_id IS NULL AND e.group_id IS NULL) OR e.group_id = p_group_id)
       AND COALESCE(es.amount_paid, 0) < es.amount_owed;
+
+    IF p_group_id IS NULL AND v_forward_open <= 0.009 THEN
+      RAISE EXCEPTION 'Nothing left to settle for this expense';
+    END IF;
+  END IF;
+
+  INSERT INTO public.split_settlements (from_user_id, to_user_id, amount, group_id, expense_id, note)
+  VALUES (p_from_user_id, p_to_user_id, p_amount, p_group_id, p_expense_id, p_note)
+  RETURNING id INTO v_settlement_id;
+
+  IF p_expense_id IS NULL THEN
 
     v_is_full_net_settlement :=
       v_forward_open > 0
@@ -218,7 +225,7 @@ BEGIN
   -- Atomic simplified-group indirect chain clearing when excess remains
   IF p_expense_id IS NULL AND p_group_id IS NOT NULL AND v_is_simplified AND v_remaining > 0.009 THEN
     CREATE TEMP TABLE IF NOT EXISTS _sim_splits (
-      seq int,
+      seq bigserial,
       id uuid PRIMARY KEY,
       from_user uuid,
       to_user uuid,
@@ -227,7 +234,7 @@ BEGIN
       has_paid boolean,
       applied numeric DEFAULT 0
     ) ON COMMIT DROP;
-    TRUNCATE _sim_splits;
+    TRUNCATE _sim_splits RESTART IDENTITY;
 
     CREATE TEMP TABLE IF NOT EXISTS _sim_credits (
       creditor_id uuid PRIMARY KEY,
@@ -242,9 +249,18 @@ BEGIN
       visited boolean DEFAULT false
     ) ON COMMIT DROP;
 
-    INSERT INTO _sim_splits (seq, id, from_user, to_user, owed, paid, has_paid, applied)
+    -- Lock open splits first (plain SELECT without window function so FOR UPDATE is valid in PostgreSQL)
+    PERFORM 1
+    FROM public.expense_splits es
+    JOIN public.expenses e ON e.id = es.expense_id
+    WHERE e.group_id = p_group_id
+      AND es.user_id <> e.paid_by
+      AND NOT COALESCE(es.has_paid, false)
+      AND COALESCE(es.amount_paid, 0) < es.amount_owed - 0.009
+    FOR UPDATE OF es;
+
+    INSERT INTO _sim_splits (id, from_user, to_user, owed, paid, has_paid, applied)
     SELECT
-      ROW_NUMBER() OVER (ORDER BY e.created_at ASC, es.created_at ASC),
       es.id,
       es.user_id,
       e.paid_by,
@@ -258,8 +274,7 @@ BEGIN
       AND es.user_id <> e.paid_by
       AND NOT COALESCE(es.has_paid, false)
       AND COALESCE(es.amount_paid, 0) < es.amount_owed - 0.009
-    ORDER BY e.created_at ASC, es.created_at ASC
-    FOR UPDATE OF es;
+    ORDER BY e.created_at ASC, es.created_at ASC;
 
     v_receiver_credit := v_remaining;
 
@@ -510,5 +525,12 @@ WHERE es.id = '9dc6987e-9de2-4036-92b0-721e9a339086'
     WHERE app.split_id = es.id
       AND app.settlement_id = '4fe6a807-3f7a-4c03-879f-bb98f11b0c3f'
       AND app.amount >= es.amount_owed - 0.01
+  );
+
+-- Remove duplicate empty Direct settlement created on Dec 14 when multi-payload retry ran
+DELETE FROM public.split_settlements s
+WHERE s.id = '17bcab86-17a7-439c-be5b-1e880f8d8372'
+  AND NOT EXISTS (
+    SELECT 1 FROM public.split_settlement_applications a WHERE a.settlement_id = s.id
   );
 
